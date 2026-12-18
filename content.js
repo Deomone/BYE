@@ -484,12 +484,21 @@
     }
   }
 
+  function signature(node) {
+    const imgs = [...node.querySelectorAll("img")].map(
+      (i) => (i.currentSrc || i.src) + (i.classList.contains("ytCoreImageLoaded") ? "1" : "0")
+    );
+    return node.textContent + "|" + imgs.join("|");
+  }
+
   function syncGhost(box) {
     let text = box ? box.textContent : "";
     let node = box;
+    let sig = box ? signature(box) : "";
     if (!text.trim() && infoSnap && infoSnap.key === location.pathname) {
       text = infoSnap.text;
       node = infoSnap.node;
+      sig = infoSnap.sig;
     }
     if (!node || !text.trim()) {
       removeGhost();
@@ -508,7 +517,7 @@
       "position:fixed;z-index:2147483000;box-sizing:border-box;padding:8px;border-radius:12px;" +
       "color:#fff;font-family:Roboto,Arial,sans-serif;background:rgba(0,0,0,.55);" +
       "left:" + pos.left + "px;bottom:" + pos.bottom + "px;width:max-content;max-width:" + pos.width + "px;";
-    if (ghostText !== text) {
+    if (ghostText !== sig) {
       const c = node.cloneNode(true);
       c.style.removeProperty("visibility");
       c.style.setProperty("background", "none");
@@ -518,7 +527,7 @@
         "yt-subscribe-button-view-model, .ytReelChannelBarViewModelReelSubscribeButton"
       ).forEach((el) => el.remove());
       ghost.replaceChildren(c);
-      ghostText = text;
+      ghostText = sig;
     }
     if (box && hiddenReal !== box) {
       unhideReal();
@@ -537,9 +546,10 @@
         const r = box.getBoundingClientRect();
         infoPos = { left: r.left, bottom: innerHeight - r.bottom, width: r.width };
         const text = box.textContent;
+        const sig = signature(box);
         const key = location.pathname;
-        if (!infoSnap || infoSnap.key !== key || infoSnap.text !== text) {
-          infoSnap = { key, text, node: box.cloneNode(true) };
+        if (!infoSnap || infoSnap.key !== key || infoSnap.sig !== sig) {
+          infoSnap = { key, text, sig, node: box.cloneNode(true) };
         }
       }
       return;
