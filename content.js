@@ -284,12 +284,19 @@
     return !!vm.querySelector(COMMENT_ICON);
   }
 
+  let videoCache = null;
+  let videoCacheAt = 0;
+
   function activeVideo() {
+    const now = performance.now();
+    if (videoCache && videoCache.isConnected && now - videoCacheAt < 250) return videoCache;
     const vids = [...document.querySelectorAll("video")].filter((v) => {
       const r = v.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && r.top < innerHeight * 0.75 && r.bottom > innerHeight * 0.25;
     });
-    return vids.find((v) => !v.paused) || vids[0] || null;
+    videoCache = vids.find((v) => !v.paused) || vids[0] || null;
+    videoCacheAt = now;
+    return videoCache;
   }
 
   function paintButtons() {
@@ -421,7 +428,7 @@
         return p.getClientRects().length > 0 && (!vis || vis.includes("EXPANDED"));
       }
     );
-    return open.find((p) => /comment/i.test(p.getAttribute("target-id") || "")) || open[0] || null;
+    return open.find((p) => /comment/i.test(p.getAttribute("target-id") || "")) || null;
   }
 
   function closeButtonOf(panel) {
@@ -612,7 +619,22 @@
   let my = -1;
   let dragging = false;
   let current = null;
+  let running = false;
   let cached = { v: null, el: null, radius: 12, at: 0 };
+  let vid = null;
+  let vidAt = 0;
+  const applied = new WeakMap();
+
+  function put(el, prop, value) {
+    let c = applied.get(el);
+    if (!c) {
+      c = {};
+      applied.set(el, c);
+    }
+    if (c[prop] === value) return;
+    c[prop] = value;
+    el.style[prop] = value;
+  }
 
   document.addEventListener(
     "pointermove",
@@ -627,7 +649,7 @@
     my = -1;
   });
 
-  const fmt = (s) => {
+  const clock = (s) => {
     const t = Math.max(0, Math.floor(s));
     const h = Math.floor(t / 3600);
     const m = Math.floor((t % 3600) / 60);
@@ -639,11 +661,15 @@
   const isShorts = () => location.pathname.startsWith("/shorts");
 
   function activeVideo() {
+    const now = performance.now();
+    if (vid && vid.isConnected && now - vidAt < 300) return vid;
     const vids = [...document.querySelectorAll("video")].filter((v) => {
       const r = v.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && r.top < innerHeight * 0.75 && r.bottom > innerHeight * 0.25;
     });
-    return vids.find((v) => !v.paused) || vids[0] || null;
+    vid = vids.find((v) => !v.paused) || vids[0] || null;
+    vidAt = now;
+    return vid;
   }
 
   function roundedBox(v) {
@@ -658,12 +684,19 @@
   }
 
   function hideAll() {
-    hit.style.display = "none";
-    time.style.display = "none";
+    put(hit, "display", "none");
+    put(time, "display", "none");
   }
 
   function frame() {
-    const v = isShorts() ? activeVideo() : null;
+    if (!isShorts()) {
+      running = false;
+      current = null;
+      hideAll();
+      return;
+    }
+
+    const v = activeVideo();
     if (!v || !isFinite(v.duration) || v.duration <= 0) {
       current = null;
       hideAll();
@@ -696,38 +729,46 @@
     const hitH = R + 14;
     const frac = Math.min(Math.max(v.currentTime / v.duration, 0), 1);
     const pct = frac * 100;
+    const corner = "0 0 " + R + "px " + R + "px";
 
-    hit.style.display = "block";
-    hit.style.left = left + "px";
-    hit.style.top = bottom - hitH + "px";
-    hit.style.width = W + "px";
-    hit.style.height = hitH + "px";
-    hit.style.borderRadius = "0 0 " + R + "px " + R + "px";
+    put(hit, "display", "block");
+    put(hit, "left", left + "px");
+    put(hit, "top", bottom - hitH + "px");
+    put(hit, "width", W + "px");
+    put(hit, "height", hitH + "px");
+    put(hit, "borderRadius", corner);
 
     [band, fill].forEach((b) => {
-      b.style.height = Math.max(R, T) + "px";
-      b.style.borderRadius = "0 0 " + R + "px " + R + "px";
-      b.style.borderBottomWidth = T + "px";
+      put(b, "height", Math.max(R, T) + "px");
+      put(b, "borderRadius", corner);
+      put(b, "borderBottomWidth", T + "px");
     });
-    fill.style.clipPath = "inset(0 " + (100 - pct) + "% 0 0)";
+    put(fill, "clipPath", "inset(0 " + (100 - pct) + "% 0 0)");
 
     const x = frac * W;
     const edge = Math.min(x, W - x);
     const lift = R > 0 && edge < R ? R - Math.sqrt(R * R - (R - edge) * (R - edge)) : 0;
     const cy = lift + T / 2;
-    dot.style.width = size + "px";
-    dot.style.height = size + "px";
-    dot.style.left = x - size / 2 + "px";
-    dot.style.bottom = cy - size / 2 + "px";
+    put(dot, "width", size + "px");
+    put(dot, "height", size + "px");
+    put(dot, "left", x - size / 2 + "px");
+    put(dot, "bottom", cy - size / 2 + "px");
 
     const inside =
       dragging || (mx >= r.left && mx <= r.right && my >= r.top && my <= r.bottom);
-    time.style.display = "block";
-    time.style.opacity = inside ? "1" : "0";
-    time.style.left = left + 12 + "px";
-    time.style.top = bottom - 20 - 24 + "px";
-    time.textContent = fmt(v.currentTime) + " / " + fmt(v.duration);
+    put(time, "display", "block");
+    put(time, "opacity", inside ? "1" : "0");
+    put(time, "left", left + 12 + "px");
+    put(time, "top", bottom - 20 - 24 + "px");
+    const label = clock(v.currentTime) + " / " + clock(v.duration);
+    if (time.textContent !== label) time.textContent = label;
 
+    requestAnimationFrame(frame);
+  }
+
+  function ensureRunning() {
+    if (running || !isShorts()) return;
+    running = true;
     requestAnimationFrame(frame);
   }
 
@@ -764,5 +805,7 @@
     e.stopPropagation();
   });
 
-  requestAnimationFrame(frame);
+  window.addEventListener("yt-navigate-finish", ensureRunning);
+  setInterval(ensureRunning, 1000);
+  ensureRunning();
 })();
