@@ -2,7 +2,7 @@
 
 My YouTube extension 
 - allows you to check exact time video was uploaded
-- adds Auto-scroll button for shorts
-- adds compact and beautiful progress bar with time display
+- adds auto-scroll button for shorts
+- adds compact and beautiful progress bar for shorts with time display
 - allows you to see channel info panel (bottom left) even with comments section open
 - more to come later
