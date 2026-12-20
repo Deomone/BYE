@@ -4,6 +4,6 @@ My YouTube extension
 - allows you to check exact time video was uploaded
 - adds auto-scroll button for shorts
 - adds compact and beautiful progress bar for shorts with time display
-- allows you to see channel info panel (bottom left) even with comments section open
+- allows you to see shorts channel info panel (bottom left) even with comments section open
 - when you open music page there will be "radio" button allowing you to start youtube mix based on this track when it ends
 - more to come later
