@@ -6,4 +6,6 @@ My YouTube extension
 - adds compact and beautiful progress bar for shorts with time display
 - allows you to see shorts channel info panel (bottom left) even with comments section open
 - when you open music page there will be "radio" button allowing you to start youtube mix based on this track when it ends
+- Adds discord RPC
+- Adds image uploader for youtube comments and twitch and kick chats
 - more to come later
