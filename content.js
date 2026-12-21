@@ -1,4 +1,41 @@
 (() => {
+  const groups = [
+    { keys: ["timestamps", "playback", "comments", "info"], start: startTools },
+    { keys: ["progress"], start: startSeekBar },
+    { keys: ["radio"], start: startRadio }
+  ];
+
+  function configure(saved) {
+    const settings = normalizeSettings(saved);
+    const { youtubeEnabled, features } = settings;
+    for (const group of groups) {
+      const active = group.keys.filter(key => youtubeEnabled && features[key]).join(",");
+      if (group.active === active) {
+        group.update?.(settings);
+        continue;
+      }
+      group.controller?.abort();
+      group.active = active;
+      group.update = null;
+      if (!active) continue;
+      group.controller = new AbortController();
+      group.update = group.start(features, group.controller.signal);
+      group.update?.(settings);
+    }
+  }
+
+  let initialized = false;
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes[STORAGE_KEY_SETTINGS]) return;
+    initialized = true;
+    configure(changes[STORAGE_KEY_SETTINGS].newValue);
+  });
+  chrome.storage.local.get(STORAGE_KEY_SETTINGS).then(result => {
+    if (!initialized) configure(result[STORAGE_KEY_SETTINGS]);
+  });
+})();
+
+function startTools(features, signal) {
   const cache = new Map();
 
   const fmt = (d) =>
@@ -14,7 +51,7 @@
   function getDate(id) {
     if (!cache.has(id)) {
       const p = (async () => {
-        const r = await fetch("/watch?v=" + id, { credentials: "same-origin" });
+        const r = await fetch("/watch?v=" + id, { credentials: "same-origin", signal });
         const t = await r.text();
         const m =
           t.match(/"publishDate":"([^"]+)"/) ||
@@ -33,7 +70,7 @@
     .bye-glyph{display:block;width:24px;height:24px;color:inherit}
     .bye-glyph svg{display:block;width:100%;height:100%}
   `;
-  document.head.appendChild(style);
+  if (features.playback) document.head.appendChild(style);
 
   let tipEl = null;
   let hoverLeaf = null;
@@ -123,7 +160,7 @@
         showTip(t, t.dataset.yutTip);
         return;
       }
-      const hit = timeLeaf(e.target);
+      const hit = features.timestamps && timeLeaf(e.target);
       if (!hit) {
         hideTip();
         return;
@@ -148,9 +185,9 @@
           if (hoverLeaf === leaf) hideTip();
         });
     },
-    true
+    { capture: true, signal }
   );
-  window.addEventListener("scroll", hideTip, true);
+  window.addEventListener("scroll", hideTip, { capture: true, signal });
 
   const TIP_SEL =
     "ytd-watch-info-text tp-yt-paper-tooltip, ytd-watch-metadata tp-yt-paper-tooltip";
@@ -179,6 +216,33 @@
     a.getMonth() === b.getMonth() &&
     a.getDate() === b.getDate();
 
+  const changes = new Map();
+
+  function patch(node, value, attribute = null) {
+    const original = attribute ? node.getAttribute(attribute) : node.nodeValue;
+    if (original === value) return;
+    let edits = changes.get(node);
+    if (!edits) changes.set(node, edits = new Map());
+    const previous = edits.get(attribute);
+    edits.set(attribute, { original: previous?.value === original ? previous.original : original, value });
+    if (!attribute) node.nodeValue = value;
+    else if (value === null) node.removeAttribute(attribute);
+    else node.setAttribute(attribute, value);
+  }
+
+  function restoreDates(detachedOnly = false) {
+    for (const [node, edits] of changes) {
+      if (detachedOnly && node.isConnected) continue;
+      for (const [attr, { original, value }] of edits) {
+        if ((attr ? node.getAttribute(attr) : node.nodeValue) !== value) continue;
+        if (!attr) node.nodeValue = original;
+        else if (original === null) node.removeAttribute(attr);
+        else node.setAttribute(attr, original);
+      }
+      changes.delete(node);
+    }
+  }
+
   function tagDetailDates(d, iso, time) {
     const isoDay = new Date(iso.slice(0, 10) + "T00:00:00");
     document.querySelectorAll(DETAILS_ROOTS).forEach((root) => {
@@ -192,24 +256,28 @@
         const p = new Date(t);
         if (isNaN(p) || (!sameDay(p, d) && !sameDay(p, isoDay))) continue;
         const text = t + ", " + time;
-        if (el.dataset.yutTip !== text) el.dataset.yutTip = text;
+        patch(el, text, "data-yut-tip");
       }
     });
   }
 
   let busy = false;
+  let previousId = null;
   async function updateVideo() {
     const id = videoId();
+    restoreDates(id === previousId);
+    previousId = id;
     if (!id || busy) return;
     busy = true;
     try {
       const iso = await getDate(id).catch(() => null);
-      if (!iso || id !== videoId()) return;
+      if (signal.aborted || !iso || id !== videoId()) return;
       const d = new Date(iso);
       if (isNaN(d)) return;
       const time = d.toLocaleTimeString(undefined, { timeStyle: "medium" });
       const suffix = ", " + time;
 
+      tagDetailDates(d, iso, time);
       let patched = false;
       document.querySelectorAll(TIP_SEL).forEach((tip) => {
         const host = tip.querySelector("#tooltip") || tip;
@@ -217,18 +285,15 @@
         if (!node || !/\d/.test(node.nodeValue)) return;
         patched = true;
         if (!node.nodeValue.trimEnd().endsWith(suffix)) {
-          node.nodeValue = node.nodeValue.trimEnd() + suffix;
+          patch(node, node.nodeValue.trimEnd() + suffix);
         }
       });
 
       document.querySelectorAll(INFO_SEL).forEach((info) => {
         const el = dateSpan(info);
-        el.removeAttribute("title");
-        if (patched) delete el.dataset.yutTip;
-        else el.dataset.yutTip = "Uploaded: " + fmt(d);
+        patch(el, null, "title");
+        patch(el, patched ? null : "Uploaded: " + fmt(d), "data-yut-tip");
       });
-
-      tagDetailDates(d, iso, time);
     } finally {
       busy = false;
     }
@@ -299,6 +364,21 @@
     return videoCache;
   }
 
+  const originalLoops = new Map();
+  function setLoop(video, loop) {
+    if (video.loop === loop) return;
+    if (!originalLoops.has(video)) originalLoops.set(video, video.loop);
+    video.loop = loop;
+  }
+
+  function restoreLoops(all) {
+    for (const [video, loop] of originalLoops) {
+      if (!all && video.isConnected) continue;
+      video.loop = loop;
+      originalLoops.delete(video);
+    }
+  }
+
   function paintButtons() {
     const m = MODES[mode];
     document.querySelectorAll(".bye-auto").forEach((b) => {
@@ -338,7 +418,7 @@
         } catch {}
         paintButtons();
         const v = activeVideo();
-        if (v) v.loop = mode === "repeat";
+        if (v) setLoop(v, mode === "repeat");
         showTip(b, b.dataset.yutTip);
       },
       true
@@ -401,7 +481,7 @@
       lastTime = 0;
     }
     const wantLoop = mode === "repeat";
-    if (v.loop !== wantLoop) v.loop = wantLoop;
+    setLoop(v, wantLoop);
     if (mode !== "scroll") return;
     const d = v.duration;
     if (!d || !isFinite(d)) return;
@@ -414,11 +494,11 @@
   document.addEventListener(
     "ended",
     (e) => {
-      if (mode === "scroll" && isShorts() && e.target instanceof HTMLVideoElement) {
+      if (features.playback && mode === "scroll" && isShorts() && e.target instanceof HTMLVideoElement) {
         advance();
       }
     },
-    true
+    { capture: true, signal }
   );
 
   function openCommentsPanel() {
@@ -441,7 +521,7 @@
   document.addEventListener(
     "click",
     (e) => {
-      if (!isShorts() || !e.target.closest) return;
+      if (!features.comments || !isShorts() || !e.target.closest) return;
       const vm = e.target.closest(ACTION_SEL);
       if (!vm || !isCommentsButton(vm)) return;
       const panel = openCommentsPanel();
@@ -452,7 +532,7 @@
       e.stopImmediatePropagation();
       close.click();
     },
-    true
+    { capture: true, signal }
   );
 
   const INFO_BOX = ".ytReelPlayerOverlayViewModelMetadataContainer";
@@ -462,6 +542,7 @@
   let ghost = null;
   let ghostText = "";
   let hiddenReal = null;
+  let originalVisibility = "";
 
   function currentBox() {
     const boxes = [...document.querySelectorAll(INFO_BOX)];
@@ -477,7 +558,7 @@
 
   function unhideReal() {
     if (hiddenReal) {
-      hiddenReal.style.removeProperty("visibility");
+      if (hiddenReal.style.visibility === "hidden") hiddenReal.style.visibility = originalVisibility;
       hiddenReal = null;
     }
   }
@@ -538,6 +619,7 @@
     }
     if (box && hiddenReal !== box) {
       unhideReal();
+      originalVisibility = box.style.visibility;
       box.style.setProperty("visibility", "hidden");
       hiddenReal = box;
     }
@@ -566,25 +648,43 @@
   }
 
   function shortsTick() {
-    if (!isShorts()) {
+    const shorts = isShorts();
+    restoreLoops(!shorts);
+    if (!shorts) {
       removeGhost();
       return;
     }
-    injectButtons();
-    checkAdvance();
-    keepShortsInfo();
+    if (features.playback) {
+      injectButtons();
+      checkAdvance();
+    }
+    if (features.info) keepShortsInfo();
   }
 
-  const tick = () => {
+  let dateTimer, shortsTimer;
+  if (features.timestamps) {
+    dateTimer = setInterval(updateVideo, 1000);
+    window.addEventListener("yt-navigate-finish", updateVideo, { signal });
     updateVideo();
-  };
-  setInterval(tick, 1000);
-  setInterval(shortsTick, 200);
-  window.addEventListener("yt-navigate-finish", tick);
-  tick();
-})();
+  }
+  if (features.playback || features.info) {
+    shortsTimer = setInterval(shortsTick, 200);
+    shortsTick();
+  }
+  signal.addEventListener("abort", () => {
+    clearInterval(dateTimer);
+    clearInterval(shortsTimer);
+    hideTip();
+    tipEl?.remove();
+    style.remove();
+    restoreDates();
+    restoreLoops(true);
+    removeGhost();
+    document.querySelectorAll(".bye-auto").forEach(button => button.remove());
+  });
+}
 
-(() => {
+function startSeekBar(_features, signal) {
   const style = document.createElement("style");
   style.textContent = `
     ytd-shorts [class*="progress-bar" i],
@@ -593,8 +693,15 @@
     ytd-shorts yt-progress-bar-line{visibility:hidden!important}
     .sb-hit{position:fixed;z-index:2147483000;display:none;overflow:hidden;cursor:pointer;touch-action:none}
     .sb-band{position:absolute;left:0;right:0;bottom:0;box-sizing:border-box;border-bottom:3px solid rgba(255,255,255,.3);transition:border-bottom-width .1s}
-    .sb-fill{border-bottom-color:#ff0033}
-    .sb-dot{position:absolute;border-radius:50%;background:#ff0033;transition:width .1s,height .1s}
+    .sb-fill{border-bottom-color:var(--bye-progress)}
+    .sb-rainbow .sb-fill{
+      border-bottom-color:transparent;
+      background-image:${RAINBOW_GRADIENT};
+      background-origin:border-box;
+      mask:linear-gradient(#fff 0 0) padding-box,linear-gradient(#fff 0 0);
+      mask-composite:exclude;
+    }
+    .sb-dot{position:absolute;border-radius:50%;background:var(--bye-progress);transition:width .1s,height .1s}
     .sb-time{position:fixed;z-index:2147483000;display:none;opacity:0;pointer-events:none;box-sizing:border-box;padding:4px 8px;border-radius:6px;background:rgba(0,0,0,.4);backdrop-filter:blur(3px);color:#fff;font:500 12px/16px Roboto,Arial,sans-serif;transition:opacity .15s}
   `;
   document.head.appendChild(style);
@@ -611,6 +718,18 @@
   const time = document.createElement("div");
   time.className = "sb-time";
   document.body.append(hit, time);
+
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  let rainbow = false;
+  function updateColor(settings) {
+    rainbow = settings.rainbow;
+    hit.classList.toggle("sb-rainbow", rainbow);
+    hit.style.setProperty("--bye-progress", settings.progressColor);
+    if (!rainbow) {
+      put(dot, "backgroundColor", "");
+      put(fill, "backgroundPositionX", "");
+    }
+  }
 
   const THIN = 3;
   const THICK = 5;
@@ -642,12 +761,12 @@
       mx = e.clientX;
       my = e.clientY;
     },
-    true
+    { capture: true, signal }
   );
   document.documentElement.addEventListener("mouseleave", () => {
     mx = -1;
     my = -1;
-  });
+  }, { signal });
 
   const clock = (s) => {
     const t = Math.max(0, Math.floor(s));
@@ -689,6 +808,7 @@
   }
 
   function frame() {
+    if (signal.aborted) return;
     if (!isShorts()) {
       running = false;
       current = null;
@@ -745,6 +865,11 @@
     });
     put(fill, "clipPath", "inset(0 " + (100 - pct) + "% 0 0)");
 
+    if (rainbow) {
+      const phase = reducedMotion.matches ? 0 : (now % 6000) / 6000;
+      put(fill, "backgroundPositionX", -phase * W + "px");
+      put(dot, "backgroundColor", "hsl(" + (frac + phase) * 360 + " 100% 50%)");
+    }
     const x = frac * W;
     const edge = Math.min(x, W - x);
     const lift = R > 0 && edge < R ? R - Math.sqrt(R * R - (R - edge) * (R - edge)) : 0;
@@ -805,12 +930,19 @@
     e.stopPropagation();
   });
 
-  window.addEventListener("yt-navigate-finish", ensureRunning);
-  setInterval(ensureRunning, 1000);
+  window.addEventListener("yt-navigate-finish", ensureRunning, { signal });
+  const interval = setInterval(ensureRunning, 1000);
+  signal.addEventListener("abort", () => {
+    clearInterval(interval);
+    hit.remove();
+    time.remove();
+    style.remove();
+  });
   ensureRunning();
-})();
+  return updateColor;
+}
 
-(() => {
+function startRadio(features, signal) {
   const PATHS = ["M474.52 318.12C501.79 327.19 517.66 356.16 510.13 384.29L489.27 462.15C482.86 486.08 461.11 502.79 436.36 502.79C432.68 502.79 428.99 502.4 425.36 501.65C421.32 507.5 414.59 511.21 407.19 511.21H407.18C405.26 511.21 403.33 510.96 401.45 510.46L360.85 499.58C355.14 498.05 350.37 494.39 347.42 489.28C344.47 484.17 343.69 478.21 345.22 472.5L390.55 303.3C393.14 293.65 401.92 286.91 411.9 286.91C413.46 286.91 415.02 287.08 416.56 287.42C424.93 251.91 424.05 223.79 423.76 218.2L423.74 217.84C423.73 217.42 423.72 217.02 423.72 216.63C423.72 174.7 407.94 136.39 382.03 107.29C381.22 106.38 380.4 105.48 379.58 104.59C379.43 104.44 379.29 104.28 379.14 104.12C378.24 103.16 377.33 102.22 376.41 101.28C376.34 101.21 376.28 101.14 376.21 101.07C346.48 70.96 306.27 53.37 264.04 52.09C263.9 52.08 263.77 52.08 263.63 52.07C262.18 52.03 260.73 52.01 259.27 52.01C259.25 52.01 259.23 52.01 259.21 52.01L258.94 52.01L258.67 52.01C258.65 52.01 258.63 52.01 258.61 52.01H258.58C257.14 52.01 255.69 52.03 254.25 52.07C254.1 52.08 253.96 52.08 253.81 52.09C213.04 53.33 174.15 69.78 144.76 98.02C144.72 98.07 144.67 98.11 144.62 98.16C143.67 99.07 142.73 100 141.8 100.94C141.59 101.16 141.38 101.38 141.17 101.6C140.4 102.38 139.65 103.17 138.9 103.96C138.62 104.25 138.36 104.54 138.09 104.83C137.4 105.58 136.71 106.33 136.03 107.09C110.01 136.22 94.17 174.61 94.17 216.62C94.17 217.02 94.16 217.42 94.14 217.82L94.12 218.23C93.84 223.72 92.96 251.66 101.22 286.95C110.53 287.42 118.92 293.81 121.46 303.29L156.17 432.85L156.17 432.85C158.45 441.35 160.73 449.85 163.01 458.35L163.01 458.36L166.8 472.5C169.95 484.27 162.94 496.42 151.16 499.57L110.56 510.45C108.65 510.97 106.73 511.21 104.84 511.21C97.57 511.21 90.74 507.58 86.64 501.65C82.97 502.41 79.27 502.79 75.59 502.79C66.09 502.79 56.72 500.3 48.27 495.43C35.6 488.11 26.53 476.29 22.74 462.15L1.88 384.29C-5.66 356.17 10.2 327.2 37.48 318.12C37.73 314.89 38.68 311.73 40.35 308.84C42.88 304.46 46.76 301.15 51.4 299.33C41.85 258.9 42.47 225.85 42.95 215.97C43.11 160.96 64 110.73 98.18 72.65C98.35 72.41 98.54 72.18 98.74 71.96C105.88 64.06 113.57 56.76 121.7 50.08C121.77 50.02 121.83 49.97 121.9 49.91C123.02 49 124.14 48.09 125.28 47.2C125.68 46.88 126.08 46.56 126.49 46.25C127.35 45.58 128.21 44.92 129.07 44.27C129.85 43.68 130.64 43.1 131.43 42.52C131.96 42.13 132.49 41.74 133.03 41.36C134.31 40.44 135.6 39.53 136.9 38.63C136.97 38.58 137.05 38.53 137.12 38.48C170.32 15.73 210.15 1.99 253.04 0.87C253.06 0.87 253.07 0.86 253.09 0.86C254.98 0.81 256.88 0.79 258.78 0.79C258.81 0.79 258.84 0.79 258.87 0.79C258.94 0.79 259.02 0.79 259.09 0.79C260.81 0.79 262.52 0.81 264.23 0.86C264.59 0.87 264.94 0.87 265.3 0.88C303.35 1.98 340.36 13.07 372.68 33.16C381.83 38.83 390.48 45.19 398.62 52.1C398.72 52.19 398.82 52.27 398.92 52.35C402.95 55.79 406.86 59.37 410.63 63.09C410.88 63.34 411.13 63.58 411.38 63.83C412.38 64.83 413.37 65.84 414.35 66.86C414.87 67.39 415.38 67.93 415.89 68.47C416.82 69.45 417.74 70.44 418.65 71.44C418.81 71.61 418.98 71.79 419.14 71.96C419.21 72.04 419.26 72.12 419.33 72.19C431.63 85.83 442.23 101.01 450.76 117.44C454.87 125.34 458.49 133.51 461.58 141.86C470.36 165.58 474.85 190.51 474.93 215.97C475.42 226.15 476.04 260.49 465.77 302.23C470.8 306.02 474 311.82 474.52 318.12ZM436.4 124.9C429.71 112.02 421.76 100.09 412.76 89.22C409.32 85.06 405.64 81.08 401.87 77.22C368.13 42.7 322.99 21.55 275.2 17.64C274.83 17.61 274.45 17.57 274.08 17.55C273.11 17.47 272.14 17.42 271.17 17.36C269.95 17.29 268.73 17.22 267.5 17.17C266.76 17.14 266.01 17.1 265.27 17.08C263.24 17.02 261.21 16.98 259.17 16.97H259.17L259.11 16.98C258.99 16.98 258.86 16.98 258.73 16.97C215.17 16.97 172.94 31.41 138.51 57.4C138.51 57.41 138.49 57.42 138.48 57.43C137.29 58.33 136.1 59.25 134.92 60.19C134.49 60.53 134.06 60.88 133.63 61.22C132.88 61.83 132.14 62.43 131.4 63.05C130.67 63.65 129.95 64.26 129.24 64.87C128.8 65.25 128.37 65.62 127.94 65.99C127 66.8 126.08 67.62 125.17 68.44C124.96 68.63 124.75 68.82 124.54 69.01C123.47 69.98 122.41 70.97 121.36 71.97C121.31 72.01 121.25 72.06 121.2 72.11C119.44 73.79 117.72 75.5 116.03 77.24C112.25 81.11 108.62 85.12 105.17 89.28C76.52 123.76 59.23 168.01 59.13 216.19C59.13 216.32 59.12 216.45 59.12 216.57C58.67 225.61 58.02 256.67 67 295L78.12 292.02L85.33 290.09C76.71 252.91 77.65 223.26 77.95 217.37L77.97 216.99C77.98 216.91 77.98 216.77 77.98 216.62C77.98 173.46 93.2 133.78 118.55 102.65C121.96 98.46 125.56 94.41 129.33 90.54C129.62 90.24 129.93 89.94 130.23 89.64C130.72 89.14 131.21 88.65 131.7 88.16C132.24 87.63 132.78 87.11 133.32 86.58C133.88 86.04 134.44 85.51 135.01 84.98C135.49 84.52 135.97 84.07 136.46 83.62C137.12 83.01 137.79 82.41 138.46 81.81C138.86 81.46 139.25 81.1 139.65 80.76C140.47 80.04 141.29 79.33 142.12 78.62C142.38 78.41 142.63 78.19 142.88 77.98C143.92 77.11 144.96 76.26 146.02 75.42C146.07 75.37 146.12 75.33 146.18 75.29C175.95 51.52 213.36 36.93 254.08 35.88C255.6 35.85 257.12 35.82 258.65 35.82C258.67 35.8 258.71 35.81 258.75 35.82C258.77 35.82 258.78 35.82 258.8 35.82H259.08C259.11 35.82 259.19 35.82 259.21 35.82C260.74 35.83 262.26 35.85 263.78 35.88C306.07 36.97 344.8 52.66 375.1 78.08C375.24 78.19 375.37 78.31 375.5 78.42C376.46 79.23 377.41 80.04 378.35 80.87C378.63 81.12 378.91 81.37 379.19 81.62C379.98 82.32 380.77 83.03 381.55 83.75C381.92 84.1 382.3 84.45 382.68 84.8C383.36 85.44 384.03 86.08 384.7 86.72C385.13 87.15 385.57 87.57 386.01 88C386.61 88.6 387.2 89.19 387.8 89.79C388.04 90.05 388.3 90.29 388.54 90.54C392.3 94.43 395.91 98.46 399.32 102.65C424.67 133.78 439.89 173.46 439.89 216.62C439.89 216.77 439.89 216.91 439.9 217.06L439.92 217.39C440.23 223.38 441.19 253.69 432.2 291.57L450.52 296.48C459.86 257.48 459.21 225.79 458.75 216.58C458.75 216.45 458.74 216.32 458.74 216.19C458.7 192.58 454.54 169.46 446.4 147.48L446.4 147.48C443.55 139.76 440.2 132.2 436.4 124.9ZM140.54 437.04 105.83 307.48C104.98 304.33 101.73 302.45 98.57 303.3L97.19 303.67C97.19 303.67 97.18 303.67 97.18 303.67L85.18 306.88L57.97 314.18C56.44 314.59 55.16 315.57 54.37 316.94C53.58 318.31 53.37 319.9 53.78 321.43L53.92 321.98L53.92 321.98V321.98L98.96 490.08C98.96 490.08 98.97 490.09 98.97 490.09C98.97 490.09 98.97 490.1 98.97 490.1L99.11 490.64C99.96 493.79 103.21 495.67 106.37 494.83L146.97 483.94C150.13 483.1 152.01 479.84 151.16 476.69L147.38 462.55L147.37 462.54C145.1 454.04 142.82 445.54 140.54 437.04ZM422.84 453.48 458.08 321.98C458.08 321.96 458.09 321.95 458.09 321.94L458.23 321.43C459.06 318.32 457.24 315.11 454.16 314.22C454.14 314.21 454.12 314.21 454.1 314.2C454.03 314.18 453.93 314.15 453.84 314.12L452.05 313.64L420.31 305.14C420.3 305.13 420.29 305.13 420.28 305.13L413.43 303.29C412.92 303.16 412.41 303.09 411.89 303.09C409.22 303.09 406.87 304.9 406.17 307.48L360.84 476.69C360.43 478.22 360.64 479.81 361.43 481.18C362.22 482.55 363.5 483.53 365.03 483.94L405.64 494.82C406.14 494.96 406.66 495.03 407.18 495.03C409.85 495.03 412.2 493.22 412.89 490.64ZM81.17 486.19 40.45 334.26C22.56 341.41 12.39 361.03 17.5 380.1L38.37 457.96C41.04 467.93 47.43 476.26 56.36 481.41C63.96 485.8 72.62 487.43 81.17 486.19ZM494.49 380.1C499.61 361.03 489.45 341.4 471.55 334.24L430.83 486.2C432.67 486.46 434.51 486.6 436.36 486.6C453.79 486.6 469.11 474.82 473.63 457.96Z"];
   const NS = "http://www.w3.org/2000/svg";
 
@@ -906,7 +1038,7 @@
   function fetchPage(url) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT);
-    return fetch(url, { credentials: "same-origin", signal: ctl.signal })
+    return fetch(url, { credentials: "same-origin", signal: AbortSignal.any([signal, ctl.signal]) })
       .then((r) => {
         if (!r.ok) throw new Error("http " + r.status);
         return r.text();
@@ -1289,7 +1421,7 @@
         return;
       }
       const music = await getInfo(id).catch(() => false);
-      if (id !== currentId()) return;
+      if (signal.aborted || id !== currentId()) return;
       if (!music) {
         removeButton();
         return;
@@ -1349,10 +1481,20 @@
       }
       takeOver(id);
     },
-    true
+    { capture: true, signal }
   );
 
-  setInterval(ensure, 500);
-  window.addEventListener("yt-navigate-finish", ensure);
+  const interval = setInterval(ensure, 500);
+  window.addEventListener("yt-navigate-finish", ensure, { signal });
+  signal.addEventListener("abort", () => {
+    clearInterval(interval);
+    resetPlans();
+    removeButton();
+    tipEl?.remove();
+    style.remove();
+    session = { active: false, list: "" };
+    saveSession();
+    if (takingOver) resumeNative();
+  });
   ensure();
-})();
+}

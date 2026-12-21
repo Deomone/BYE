@@ -6,10 +6,65 @@
   "content_scripts": [
     {
       "matches": [
+        "https://www.twitch.tv/*",
+        "https://twitch.tv/*",
+        "https://dashboard.twitch.tv/*",
+        "https://m.twitch.tv/*",
+        "https://www.youtube.com/*",
+        "https://youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://studio.youtube.com/*",
+        "https://kick.com/*",
+        "https://www.kick.com/*",
+        "https://dashboard.kick.com/*"
+      ],
+      "js": [
+        "settings.js",
+        "uploader.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
         "https://www.youtube.com/*"
       ],
       "js": [
         "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "player-data.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "settings.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://youtube.com/*",
+        "https://m.youtube.com/*",
+        "https://music.youtube.com/*"
+      ],
+      "js": [
+        "now-playing.js"
       ],
       "run_at": "document_idle"
     }
@@ -20,5 +75,25 @@
     "48": "icons/BYE_icon_128.png",
     "128": "icons/BYE_icon_128.png",
     "256": "icons/BYE_icon_256.png"
-  }
+  },
+  "permissions": [
+    "storage",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "https://kappa.gay/*",
+    "https://kappalol.com/*",
+    "https://kappa.soy/*",
+    "https://failed.gay/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "BYE settings and uploads",
+    "default_popup": "popup.html"
+  },
+  "optional_permissions": [
+    "nativeMessaging"
+  ]
 }

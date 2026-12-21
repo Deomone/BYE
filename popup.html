@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BYE settings</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <header class="tui-header">
+      <div class="prompt" title="BYE settings">
+        <span class="prompt-user">bye@ext</span><span class="prompt-muted">:~$</span>
+        <span class="prompt-cmd">./settings</span>
+        <span class="tui-cursor" aria-hidden="true"></span>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="tui-btn" aria-controls="discordPanel" aria-pressed="false"
+          id="discordTab" title="Discord Rich Presence">[RPC]</button>
+        <button
+          type="button"
+          id="themeToggleBtn"
+          class="tui-btn"
+          aria-expanded="false"
+          aria-controls="themePanel"
+          title="Customize terminal hex color scheme"
+        >[theme]</button>
+      </div>
+    </header>
+
+    <nav class="tabs" aria-label="Settings">
+      <button type="button" aria-controls="youtubePanel" aria-pressed="true" id="youtubeTab">youtube.conf</button>
+      <button type="button" aria-controls="uploadsPanel" aria-pressed="false" id="uploadsTab">uploads.conf</button>
+    </nav>
+
+    <section id="themePanel" class="tui-section theme-panel hidden" aria-label="Color scheme settings">
+      <div class="box-title" aria-hidden="true">theme.conf</div>
+
+      <div class="preset-row" role="group" aria-label="Color presets">
+        <button type="button" class="tui-btn preset-btn" data-preset="mono">mono</button>
+        <button type="button" class="tui-btn preset-btn" data-preset="phosphor">phosphor</button>
+        <button type="button" class="tui-btn preset-btn" data-preset="amber">amber</button>
+        <button type="button" class="tui-btn preset-btn" data-preset="cyan">cyan</button>
+        <button type="button" class="tui-btn preset-btn" data-preset="tokyo">tokyo</button>
+      </div>
+
+      <div class="theme-fields">
+        <label class="theme-field" for="themeHexBg">
+          <span class="theme-key">bg</span>
+          <input type="color" id="themeColorBg" class="theme-swatch" aria-label="Background color picker" value="#0a0a0a">
+          <input type="text" id="themeHexBg" class="theme-hex" data-theme-key="bg" maxlength="7" spellcheck="false" autocomplete="off" value="#0a0a0a">
+        </label>
+        <label class="theme-field" for="themeHexText">
+          <span class="theme-key">text</span>
+          <input type="color" id="themeColorText" class="theme-swatch" aria-label="Text color picker" value="#e5e5e5">
+          <input type="text" id="themeHexText" class="theme-hex" data-theme-key="text" maxlength="7" spellcheck="false" autocomplete="off" value="#e5e5e5">
+        </label>
+        <label class="theme-field" for="themeHexAccent">
+          <span class="theme-key">accent</span>
+          <input type="color" id="themeColorAccent" class="theme-swatch" aria-label="Accent color picker" value="#d4d4d4">
+          <input type="text" id="themeHexAccent" class="theme-hex" data-theme-key="accent" maxlength="7" spellcheck="false" autocomplete="off" value="#d4d4d4">
+        </label>
+        <label class="theme-field" for="themeHexWarn">
+          <span class="theme-key">warn</span>
+          <input type="color" id="themeColorWarn" class="theme-swatch" aria-label="Warning color picker" value="#a3a3a3">
+          <input type="text" id="themeHexWarn" class="theme-hex" data-theme-key="warn" maxlength="7" spellcheck="false" autocomplete="off" value="#a3a3a3">
+        </label>
+        <label class="theme-field" for="themeHexDanger">
+          <span class="theme-key">danger</span>
+          <input type="color" id="themeColorDanger" class="theme-swatch" aria-label="Danger color picker" value="#f87171">
+          <input type="text" id="themeHexDanger" class="theme-hex" data-theme-key="danger" maxlength="7" spellcheck="false" autocomplete="off" value="#f87171">
+        </label>
+      </div>
+
+      <div id="themeError" class="theme-error hidden" role="alert"></div>
+
+      <div class="theme-actions">
+        <button type="button" id="themeResetBtn" class="tui-btn">[reset]</button>
+        <button type="button" id="themeDoneBtn" class="tui-btn">[done]</button>
+      </div>
+    </section>
+
+    <div class="notice hidden" id="noticeBar" role="status" aria-live="polite"></div>
+
+    <section class="tui-section" id="youtubePanel" aria-label="YouTube tools">
+      <div class="section-header">
+        <h2>:: youtube tools</h2>
+        <button type="button" class="tui-btn status-toggle on" id="youtubeToggleBtn"
+          title="Enable or pause YouTube tools" aria-pressed="true">[ON]</button>
+      </div>
+      <div class="box-title">videos</div>
+      <div class="feature-list">
+        <button type="button" class="tui-check" role="checkbox" data-feature="timestamps"
+          title="Show exact upload times on video cards, watch pages and descriptions"></button>
+        <button type="button" class="tui-check" role="checkbox" data-feature="radio"></button>
+      </div>
+      <div class="box-title">shorts</div>
+      <div class="feature-list">
+        <button type="button" class="tui-check" role="checkbox" data-feature="playback"></button>
+        <button type="button" class="tui-check" role="checkbox" data-feature="comments"></button>
+        <button type="button" class="tui-check" role="checkbox" data-feature="info"></button>
+        <button type="button" class="tui-check" role="checkbox" data-feature="progress" title="Show the Shorts progress bar with elapsed time and duration"></button>
+        <div class="bar-options" role="group" aria-label="Shorts progress bar color">
+          <input type="color" id="barColor" class="theme-swatch" aria-label="Progress bar color" value="#ff0033">
+          <input type="text" id="barHex" class="theme-hex" maxlength="7" spellcheck="false"
+            aria-label="Progress bar hex color" value="#ff0033" autocomplete="off">
+          <button type="button" id="rainbowBtn" class="tui-check" role="checkbox" aria-checked="false">
+            <span class="tui-box off" aria-hidden="true">[ ]</span>Rainbow
+          </button>
+          <button type="button" id="resetBarBtn" class="tui-btn" title="Restore the original red bar">[reset]</button>
+          <div class="bar-preview" aria-hidden="true"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tui-section hidden" id="discordPanel" aria-label="Discord Rich Presence">
+      <div class="section-header">
+        <h2>:: discord rich presence</h2>
+        <button type="button" id="rpcToggle" class="tui-btn status-toggle off" aria-pressed="false">[OFF]</button>
+      </div>
+      <div class="box-title">share activity</div>
+      <div class="feature-list">
+        <button class="tui-check" type="button" role="checkbox" id="rpcVideos" aria-checked="true">
+          <span class="tui-box" aria-hidden="true">[x]</span>Videos and Shorts
+        </button>
+        <button class="tui-check" type="button" role="checkbox" id="rpcMusic" aria-checked="true">
+          <span class="tui-box" aria-hidden="true">[x]</span>Music and YouTube Music
+        </button>
+      </div>
+      <p class="rpc-note">Shows the title, channel or artist, thumbnail and link on your Discord profile during playback.</p>
+      <div id="rpcMessage" role="status" aria-live="polite"></div>
+      <button type="button" id="setupToggle" aria-expanded="true" aria-controls="windowsSetup">
+        <span class="box-title">windows setup</span>
+        <span class="tui-btn" id="setupAction">[hide]</span>
+      </button>
+      <div id="windowsSetup">
+        <p class="rpc-note">1. Run <strong>discord/Install.cmd</strong> once. Paste this extension ID when prompted.</p>
+        <div class="rpc-row">
+          <code id="extensionId"></code>
+          <button type="button" class="tui-btn" id="copyExtensionId" title="Copy extension ID">[cp]</button>
+        </div>
+        <p class="rpc-note" id="rpcSetup">2. Open Discord Desktop. Enter the public Application ID from the <a href="https://discord.com/developers/applications" rel="noopener noreferrer" target="_blank">Developer Portal</a>.</p>
+        <form class="rpc-row" id="rpcForm">
+          <input id="rpcId" class="theme-hex" aria-label="Discord Application ID" type="text" inputmode="numeric" placeholder="Application ID" autocomplete="off" maxlength="20">
+          <button class="tui-btn" type="submit">[save]</button>
+        </form>
+      </div>
+    </section>
+
+    <div id="uploadsPanel" class="hidden">
+      <section class="tui-section" aria-label="Target sites and options">
+        <div class="section-header">
+          <h2>:: paste uploads</h2>
+          <button
+            type="button"
+            id="enabledToggleBtn"
+            class="tui-btn status-toggle on"
+            aria-pressed="true"
+            title="Enable or pause Ctrl+V image uploads"
+          >[ON]</button>
+        </div>
+        <div class="box-title" aria-hidden="true">targets</div>
+        <div class="targets-grid">
+          <button type="button" id="siteTwitchBtn" class="tui-check" role="checkbox" aria-checked="true">
+            <span class="tui-box">[x]</span><span>twitch chat</span>
+          </button>
+          <button type="button" id="siteKickBtn" class="tui-check" role="checkbox" aria-checked="true">
+            <span class="tui-box">[x]</span><span>kick chat</span>
+          </button>
+          <button type="button" id="siteYoutubeBtn" class="tui-check full-span" role="checkbox" aria-checked="true">
+            <span class="tui-box">[x]</span><span>youtube comments</span>
+          </button>
+        </div>
+        <div class="targets-divider">
+          <button type="button" id="autoSpaceBtn" class="tui-check" role="checkbox" aria-checked="true">
+            <span class="tui-box">[x]</span><span>--auto-space</span>
+          </button>
+        </div>
+        <div class="targets-divider host-block">
+          <div class="host-label">upload host</div>
+          <div class="host-grid" role="radiogroup" aria-label="Upload host">
+            <button type="button" class="tui-check host-btn" role="radio" aria-checked="false" data-host="kappalol.com">
+              <span class="tui-radio off">( )</span><span>kappalol.com</span>
+            </button>
+            <button type="button" class="tui-check host-btn" role="radio" aria-checked="true" data-host="kappa.gay">
+              <span class="tui-radio">(*)</span><span>kappa.gay</span>
+            </button>
+            <button type="button" class="tui-check host-btn" role="radio" aria-checked="false" data-host="kappa.soy">
+              <span class="tui-radio off">( )</span><span>kappa.soy</span>
+            </button>
+            <button type="button" class="tui-check host-btn" role="radio" aria-checked="false" data-host="failed.gay">
+              <span class="tui-radio off">( )</span><span>failed.gay</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="history-section">
+        <div class="section-header">
+          <h2 id="historyHeading">:: uploads (0)</h2>
+          <button
+            type="button"
+            class="tui-btn hidden"
+            id="clearHistoryBtn"
+            title="Clears only the local list. Uploaded files stay on their hosts."
+          >[clear]</button>
+        </div>
+        <div id="historyList" class="history-list"></div>
+        <div id="emptyState" class="empty-state hidden">
+          <p class="empty-title">&gt; log is empty</p>
+          <p class="empty-desc">ctrl+v an image in twitch, youtube, or kick</p>
+        </div>
+      </section>
+
+    </div>
+
+    <footer class="tui-statusbar">
+      <span id="statusHostLabel">[0] youtube.com</span>
+      <span id="statusLabel" class="status-text"></span>
+      <span id="statusMeta" class="status-meta"></span>
+    </footer>
+  </div>
+
+  <script src="settings.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
